@@ -24,7 +24,7 @@ on:
         default: "35.4900,11.0200,35.5300,11.1000"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   validate-importer:
@@ -53,9 +53,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch and normalize OpenStreetMap data
+        env:
+          OSM_BBOX: ${{ inputs.bbox || '35.4900,11.0200,35.5300,11.1000' }}
         run: |
           python tools/fetch_mahdia_osm.py \
-            --bbox "${{ inputs.bbox || '35.4900,11.0200,35.5300,11.1000' }}" \
+            --bbox "$OSM_BBOX" \
             --output build/mahdia_osm.json
       - name: Upload OSM data artifact
         uses: actions/upload-artifact@v4
@@ -64,3 +66,18 @@ jobs:
           path: build/mahdia_osm.json
           if-no-files-found: error
           retention-days: 14
+      - name: Install live map into the game project
+        run: |
+          mkdir -p world
+          cp build/mahdia_osm.json world/mahdia_osm.json
+      - name: Commit live map data to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add world/mahdia_osm.json
+          if git diff --cached --quiet; then
+            echo "The live map data is unchanged."
+            exit 0
+          fi
+          git commit -m "Add refreshed live Mahdia OpenStreetMap data"
+          git push origin HEAD:main
