@@ -35,6 +35,7 @@ var ai_token_input: LineEdit
 var ai_setup_panel: PanelContainer
 var planet_navigation: Node
 var terrain_streamer: Node3D
+var osm_streaming_active := false
 var material_cache: Dictionary = {}
 var water_waves: Array[MeshInstance3D] = []
 var water_wave_origins: Array[Vector3] = []
@@ -808,6 +809,8 @@ func _setup_systems() -> void:
 			if not bool(osm_streamer.call("configure", player, osm_data_path)):
 				push_warning("OSM world streaming disabled: " + str(osm_streamer.get("last_error")))
 				osm_streamer.queue_free()
+			else:
+				osm_streaming_active = true
 		else:
 			push_warning("OSM streaming is enabled but res://world/mahdia_osm.json is missing.")
 	life_manager = Node.new()
@@ -836,6 +839,21 @@ func _build_hud() -> void:
 	status_label.text = "MAHDIA • 08:00 • Prototype"
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(status_label)
+	if osm_streaming_active:
+		var osm_attribution := Label.new()
+		osm_attribution.name = "OSMAttribution"
+		osm_attribution.text = "© OpenStreetMap contributors · ODbL 1.0"
+		osm_attribution.anchor_left = 0.01
+		osm_attribution.anchor_right = 0.55
+		osm_attribution.anchor_top = 1.0
+		osm_attribution.anchor_bottom = 1.0
+		osm_attribution.offset_left = 8
+		osm_attribution.offset_top = -25
+		osm_attribution.offset_right = 0
+		osm_attribution.offset_bottom = -5
+		osm_attribution.add_theme_font_size_override("font_size", 10)
+		osm_attribution.modulate = Color(1.0, 1.0, 1.0, 0.82)
+		layer.add_child(osm_attribution)
 	_apply_graphics_quality()
 	hint_label = Label.new()
 	hint_label.text = "الحركة: العصا اليسرى • الكاميرا: اسحب يمين الشاشة"
