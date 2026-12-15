@@ -94,7 +94,13 @@ func _build_imported_character() -> bool:
 			continue
 		imported_skeleton = skeleton_nodes[0] as Skeleton3D
 		_cache_imported_bones()
-		_correct_imported_model_orientation(model_instance)
+		if not _correct_imported_model_orientation(model_instance):
+			push_warning("Resident rig orientation could not be verified; using procedural fallback: " + model_path)
+			visual_root.queue_free()
+			visual_root = null
+			imported_skeleton = null
+			imported_bones.clear()
+			continue
 		# The resident GLBs use +Z as authored forward; the game uses -Z.
 		# Rotate only the visual instance so AI movement and collision stay unchanged.
 		model_instance.rotation.y += PI
@@ -1258,15 +1264,15 @@ func _fit_imported_character_model(model_instance: Node3D) -> bool:
 	return true
 
 
-func _correct_imported_model_orientation(model_instance: Node3D) -> void:
+func _correct_imported_model_orientation(model_instance: Node3D) -> bool:
 	# Some third-party GLB rigs are authored with their local vertical axis
 	# inverted. Detect this from the skeleton rest pose instead of applying a
 	# blind 180-degree rotation to every resident model.
 	if not is_instance_valid(imported_skeleton):
-		return
+		return false
 	if not imported_bones.has("head") or not imported_bones.has("hips"):
-		push_warning("Resident rig has no head/hips pair; orientation auto-check skipped.")
-		return
+		push_warning("Resident rig has no head/hips pair; rejecting unverified imported model.")
+		return false
 	var head_index := int(imported_bones["head"])
 	var hips_index := int(imported_bones["hips"])
 	# Rebuild skeleton-space rest transforms from local bone rests. Some GLB
@@ -1291,8 +1297,8 @@ func _correct_imported_model_orientation(model_instance: Node3D) -> void:
 	var head_height := head_model_position.y
 	var hips_height := hips_model_position.y
 	if absf(head_height - hips_height) <= 0.05:
-		push_warning("Resident rig orientation is ambiguous; using procedural fallback is safer than displaying an inverted model.")
-		return
+		push_warning("Resident rig orientation is ambiguous; rejecting imported model.")
+		return false
 	if head_height + 0.15 < hips_height:
 		# Rotate around the hips in model-local space, keeping the feet near ground.
 		var hip_pivot := hips_model_position
@@ -1302,6 +1308,7 @@ func _correct_imported_model_orientation(model_instance: Node3D) -> void:
 		print("MAHDIA_IMPORTED_ORIENTATION_CORRECTED head_y=", snappedf(head_height, 0.01), " hips_y=", snappedf(hips_height, 0.01), " pivot=", hip_pivot)
 	else:
 		print("MAHDIA_IMPORTED_ORIENTATION_OK head_y=", snappedf(head_height, 0.01), " hips_y=", snappedf(hips_height, 0.01))
+	return true
 
 
 func _pose_imported_bone(key: String, angle: float) -> void:
