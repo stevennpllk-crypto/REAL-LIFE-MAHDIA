@@ -9,6 +9,8 @@ class_name MahdiaPlayer
 @export var turn_response := 4.8
 @export var mobile_camera_sensitivity := 0.00125
 @export var jump_velocity := 4.5
+@export_range(0.05, 1.0, 0.05) var air_control := 0.28
+@export var reverse_braking_multiplier := 1.8
 @export var mouse_sensitivity := 0.0020
 @export var build_visuals := true
 # Keep the imported player rig disabled until its shoulder rest pose is verified on-device.
@@ -48,6 +50,13 @@ var dodge_cooldown := 0.0
 var dodge_direction := Vector3.ZERO
 
 func _ready() -> void:
+	# CharacterBody tuning for stable contact on uneven streets and ramps.
+	floor_snap_length = 0.32
+	floor_max_angle = deg_to_rad(48.0)
+	floor_stop_on_slope = true
+	floor_constant_speed = false
+	safe_margin = 0.035
+	max_slides = 6
 	_add_action("move_forward", KEY_W)
 	_add_action("move_back", KEY_S)
 	_add_action("move_left", KEY_A)
@@ -511,14 +520,17 @@ func _physics_process(delta: float) -> void:
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	dodge_cooldown = maxf(0.0, dodge_cooldown - delta)
 	jump_buffer_time = maxf(0.0, jump_buffer_time - delta)
-	if is_on_floor():
+	var grounded := is_on_floor()
+	if grounded:
 		coyote_time = 0.12
 	else:
 		coyote_time = maxf(0.0, coyote_time - delta)
+
 	var jump_pressed := Input.is_action_just_pressed("jump") or jump_requested
 	if jump_pressed:
 		jump_buffer_time = 0.16
 	jump_requested = false
+
 	if is_swimming:
 		var swim_level := -1.25
 		if jump_pressed:
@@ -526,8 +538,9 @@ func _physics_process(delta: float) -> void:
 		else:
 			var vertical_target := clampf((swim_level - global_position.y) * 2.0, -1.4, 1.4)
 			velocity.y = move_toward(velocity.y, vertical_target, delta * 3.0)
-	elif not is_on_floor():
+	elif not grounded:
 		velocity.y -= gravity * delta
+
 	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	if move_vector.length() > 0.001:
 		input_dir = move_vector
@@ -539,9 +552,10 @@ func _physics_process(delta: float) -> void:
 	right.y = 0.0
 	forward = forward.normalized()
 	right = right.normalized()
-	var direction := (right * input_dir.x - forward * input_dir.y)
+	var direction := right * input_dir.x - forward * input_dir.y
 	direction.y = 0.0
 	direction = direction.normalized()
+
 	var wants_to_run := (running or Input.is_action_pressed("run")) and strength > 0.08 and not crouching
 	var speed := (2.8 if wants_to_run else 1.8) if is_swimming else (run_speed if wants_to_run else walk_speed)
 	if crouching:
@@ -551,21 +565,27 @@ func _physics_process(delta: float) -> void:
 	var moving := strength > 0.01
 	if moving:
 		rotation.y = lerp_angle(rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-turn_response * delta))
+
 	var desired_velocity := direction * target_speed
+	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)
+	var reversing := moving and horizontal_velocity.length_squared() > 0.04 and horizontal_velocity.normalized().dot(direction) < -0.35
 	var rate := acceleration if moving else deceleration
-	# Brake harder when reversing direction to avoid the skating / instant-snap feel.
-	if moving and Vector2(velocity.x, velocity.z).dot(Vector2(desired_velocity.x, desired_velocity.z)) < -0.05:
-		rate *= 1.65
+	if reversing:
+		rate *= reverse_braking_multiplier
+	# Air steering is deliberately weaker; grounded movement retains full traction.
+	if not grounded and not is_swimming:
+		rate *= air_control
 	velocity.x = move_toward(velocity.x, desired_velocity.x, rate * delta)
 	velocity.z = move_toward(velocity.z, desired_velocity.z, rate * delta)
+
 	if not is_swimming and jump_buffer_time > 0.0 and coyote_time > 0.0:
 		velocity.y = jump_velocity
 		jump_buffer_time = 0.0
 		coyote_time = 0.0
+		grounded = false
+
 	if dodge_requested:
 		dodge_requested = false
-		# The dodge button must work even from a standstill; use the current
-		# movement vector when present, otherwise dodge in the facing direction.
 		if dodge_cooldown <= 0.0 and not is_swimming and not crouching:
 			dodge_direction = direction if moving else -global_transform.basis.z
 			dodge_direction.y = 0.0
@@ -577,6 +597,7 @@ func _physics_process(delta: float) -> void:
 		var dodge_speed := 5.8 * clampf(dodge_time / 0.24, 0.72, 1.0)
 		velocity.x = dodge_direction.x * dodge_speed
 		velocity.z = dodge_direction.z * dodge_speed
+
 	move_and_slide()
 	_animate_figure(delta, moving and is_on_floor(), speed)
 
