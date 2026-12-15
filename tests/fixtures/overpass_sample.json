@@ -1,0 +1,89 @@
+{
+  "elements": [
+    {
+      "type": "way",
+      "id": 101,
+      "tags": {
+        "building": "yes",
+        "building:levels": "3",
+        "name": "Sample building",
+        "secret": "ignored"
+      },
+      "geometry": [
+        {
+          "lat": 35.5047,
+          "lon": 11.0622
+        },
+        {
+          "lat": 35.5047,
+          "lon": 11.0624
+        },
+        {
+          "lat": 35.5049,
+          "lon": 11.0624
+        },
+        {
+          "lat": 35.5049,
+          "lon": 11.0622
+        },
+        {
+          "lat": 35.5047,
+          "lon": 11.0622
+        }
+      ]
+    },
+    {
+      "type": "way",
+      "id": 202,
+      "tags": {
+        "highway": "residential",
+        "lanes": "2",
+        "surface": "asphalt"
+      },
+      "geometry": [
+        {
+          "lat": 35.5047,
+          "lon": 11.0622
+        },
+        {
+          "lat": 35.505,
+          "lon": 11.063
+        }
+      ]
+    },
+    {
+      "type": "way",
+      "id": 303,
+      "tags": {
+        "leisure": "park"
+      },
+      "geometry": [
+        {
+          "lat": 35.504,
+          "lon": 11.061
+        },
+        {
+          "lat": 35.504,
+          "lon": 11.062
+        },
+        {
+          "lat": 35.505,
+          "lon": 11.062
+        },
+        {
+          "lat": 35.504,
+          "lon": 11.061
+        }
+      ]
+    },
+    {
+      "type": "node",
+      "id": 404,
+      "tags": {
+        "amenity": "bench"
+      },
+      "lat": 35.5047,
+      "lon": 11.0622
+    }
+  ]
+}
