@@ -24,5 +24,7 @@ jobs:
         run: timeout 75s godot --headless --path . --script res://tests/test_mobile_movement.gd
       - name: Test OpenStreetMap world renderer
         run: timeout 30s godot --headless --path . --script res://tests/test_osm_world_importer.gd
+      - name: Test OpenStreetMap chunk streaming
+        run: timeout 30s godot --headless --path . --script res://tests/test_osm_world_chunk_streamer.gd
       - name: Run main scene briefly
         run: timeout 20s godot --headless --path . --quit-after 5
