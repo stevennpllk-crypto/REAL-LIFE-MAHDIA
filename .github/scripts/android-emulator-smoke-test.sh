@@ -197,40 +197,52 @@ if [[ "$dialog_dismissed" != "true" ]]; then
   echo "WARNING: immersive dialog could not be verified as dismissed; capture will still be checked."
 fi
 
-# Record a short real Android emulator session: app launch, visible world,
-# then a joystick drag and jump-button tap using the game's touch controls.
-# screenrecord runs on the emulator, so no desktop recorder or external service is needed.
-echo "Starting 20-second Android gameplay recording..."
-adb shell rm -f /sdcard/mahdia-gameplay-raw.mp4
-adb shell "screenrecord --time-limit 20 --bit-rate 8000000 --size 1280x720 /sdcard/mahdia-gameplay-raw.mp4 >/dev/null 2>&1 &"
-sleep 2
-display_size="$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1 | tr -d '\\r')"
-display_width="${display_size%x*}"
-display_height="${display_size#*x}"
-if [[ "$display_width" =~ ^[0-9]+$ && "$display_height" =~ ^[0-9]+$ ]]; then
-  stick_x=90
-  stick_y=$((display_height - 90))
-  adb shell input swipe "$stick_x" "$stick_y" "$((stick_x + 38))" "$stick_y" 2200 || true
-  adb shell input tap "$((display_width - 90))" "$((display_height - 116))" || true
+# Capture actual Android display frames over time instead of relying on
+# emulator screenrecord, which produced tiny MP4s with zero-duration samples.
+# A numbered PNG sequence is encoded locally into a broadly compatible MP4.
+echo "Capturing 20 seconds of Android gameplay frames..."
+mkdir -p build/gameplay-frames
+rm -f build/gameplay-frames/frame_*.png build/mahdia-gameplay.mp4
+screen_size="$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1 | tr -d '\\r')"
+screen_width="${screen_size%x*}"
+screen_height="${screen_size#*x}"
+if [[ ! "$screen_width" =~ ^[0-9]+$ || ! "$screen_height" =~ ^[0-9]+$ ]]; then
+  echo "Could not determine Android display dimensions: $screen_size"
+  exit 1
 fi
-sleep 22
-adb pull /sdcard/mahdia-gameplay-raw.mp4 build/mahdia-gameplay-raw.mp4 >/dev/null
-test -s build/mahdia-gameplay-raw.mp4
-# Re-encode instead of stream-copying: Android screenrecord output may use a
-# profile/pixel format that some mobile players reject. Baseline H.264 + yuv420p
-# in an MP4 container is broadly compatible with Android media decoders.
-ffmpeg -y -v warning -i build/mahdia-gameplay-raw.mp4 \
-  -map 0:v:0 -an -vf "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p" \
-  -c:v libx264 -profile:v baseline -level 3.1 -preset veryfast -crf 23 \
+stick_x=90
+stick_y=$((screen_height - 90))
+# Hold a short movement input while frames are captured; tap jump mid-recording.
+adb shell input swipe "$stick_x" "$stick_y" "$((stick_x + 45))" "$stick_y" 12000 >/dev/null 2>&1 &
+movement_pid=$!
+for frame in $(seq -w 1 100); do
+  adb exec-out screencap -p > "build/gameplay-frames/frame_${frame}.png"
+  if [[ "$frame" == "050" ]]; then
+    adb shell input tap "$((screen_width - 90))" "$((screen_height - 116))" >/dev/null 2>&1 || true
+  fi
+  sleep 0.16
+done
+wait "$movement_pid" 2>/dev/null || true
+frame_count="$(find build/gameplay-frames -maxdepth 1 -name 'frame_*.png' -type f | wc -l)"
+if (( frame_count < 80 )); then
+  echo "Gameplay capture produced too few frames: $frame_count"
+  exit 1
+fi
+# Encode captured Android frames, not a copied or repaired screenrecord stream.
+ffmpeg -y -v error -framerate 5 -i 'build/gameplay-frames/frame_%03d.png' \\
+  -an -c:v libx264 -profile:v baseline -level 3.1 -preset veryfast -crf 22 \\
   -pix_fmt yuv420p -movflags +faststart build/mahdia-gameplay.mp4
-# Verify the resulting file can be fully decoded, not just probed for a stream.
-ffprobe -v error -count_frames -select_streams v:0 \
-  -show_entries stream=codec_name,profile,pix_fmt,width,height,nb_read_frames \
+ffprobe -v error -count_frames -select_streams v:0 \\
+  -show_entries stream=codec_name,profile,pix_fmt,width,height,nb_read_frames \\
   -show_entries format=duration,size -of json build/mahdia-gameplay.mp4 > build/mahdia-gameplay-metadata.json
+# Full software decode plus frame-content checks; reject blank/frozen captures.
 ffmpeg -v error -i build/mahdia-gameplay.mp4 -map 0:v:0 -f null -
+mkdir -p build/video-check
+ffmpeg -y -v error -i build/mahdia-gameplay.mp4 -vf "select='not(mod(n,25))'" -vsync 0 build/video-check/sample_%02d.png
 python3 - <<'PY'
 import json
 from pathlib import Path
+import hashlib
 video = Path("build/mahdia-gameplay.mp4")
 meta = json.loads(Path("build/mahdia-gameplay-metadata.json").read_text())
 streams = meta.get("streams", [])
@@ -241,16 +253,20 @@ if not streams:
     raise SystemExit("Gameplay MP4 has no video stream")
 stream = streams[0]
 frames = int(stream.get("nb_read_frames", 0))
+samples = sorted(Path("build/video-check").glob("sample_*.png"))
+hashes = {hashlib.sha256(p.read_bytes()).hexdigest() for p in samples}
 if (stream.get("codec_name") != "h264" or stream.get("profile") != "Constrained Baseline"
-        or stream.get("pix_fmt") != "yuv420p" or duration < 10
-        or frames < 100 or size < 20000):
+        or stream.get("pix_fmt") != "yuv420p" or duration < 15
+        or frames < 80 or size < 100_000 or len(samples) < 4 or len(hashes) < 2):
     raise SystemExit(
-        f"Android-compatible MP4 validation failed: codec={stream.get('codec_name')}, "
-        f"profile={stream.get('profile')}, pixel_format={stream.get('pix_fmt')}, "
-        f"frames={frames}, duration={duration:.2f}s, size={size}"
+        f"Gameplay MP4 validation failed: codec={stream.get('codec_name')}, "
+        f"profile={stream.get('profile')}, pix_fmt={stream.get('pix_fmt')}, "
+        f"frames={frames}, duration={duration:.2f}s, size={size}, "
+        f"sample_frames={len(samples)}, unique_samples={len(hashes)}"
     )
-print(f"Validated Android-compatible H.264 video: {duration:.1f}s, {frames} frames, "
-      f"{size / 1024:.1f} KiB, {stream.get('width')}x{stream.get('height')}")
+print(f"Validated captured gameplay MP4: {duration:.1f}s, {frames} frames, "
+      f"{size / 1024:.1f} KiB, {stream.get('width')}x{stream.get('height')}, "
+      f"{len(hashes)} distinct sampled frames; full decode passed.")
 PY
 
 # Capture a separate full-resolution still image for quick visual inspection.
