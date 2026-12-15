@@ -13,7 +13,12 @@ from typing import Any
 ORIGIN_LAT = 35.5047
 ORIGIN_LON = 11.0622
 DEFAULT_BBOX = (35.4900, 11.0200, 35.5300, 11.1000)
-OVERPASS_ENDPOINTS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+OVERPASS_ENDPOINTS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.nchc.org.tw/api/interpreter",
+)
 USER_AGENT = "REAL-LIFE-MAHDIA-world-data-importer/1.0 (game prototype; OSM attribution in output)"
 ALLOWED_TAGS = {
     "building", "building:levels", "height", "min_height", "roof:shape",
@@ -112,22 +117,41 @@ def build_query(bbox: tuple[float, float, float, float]) -> str:
         f'way["landuse"~"grass|recreation_ground|forest"]({box});'
         ");out geom;")
 
+def _request_overpass(endpoint: str, method: str, body: bytes) -> dict[str, Any]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if method == "POST":
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+    else:
+        separator = "&" if "?" in endpoint else "?"
+        request = urllib.request.Request(endpoint + separator + body.decode("ascii"), headers=headers, method="GET")
+    with urllib.request.urlopen(request, timeout=150) as response:
+        raw = response.read()
+        content_type = response.headers.get("Content-Type", "unknown")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        preview = raw[:120].decode("utf-8", errors="replace").replace("\\n", " ")
+        raise ValueError(f"{method} {endpoint} returned non-JSON ({content_type}): {preview!r}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
+        raise ValueError(f"{method} {endpoint} returned JSON without an elements array")
+    return payload
+
+
 def fetch_overpass(bbox: tuple[float, float, float, float]) -> dict[str, Any]:
-    body = urllib.parse.urlencode({"data": build_query(bbox)}).encode("utf-8")
-    last_error: Exception | None = None
+    body = urllib.parse.urlencode({"data": build_query(bbox)}).encode("ascii")
+    last_errors: list[str] = []
     for endpoint in OVERPASS_ENDPOINTS:
-        for attempt in range(2):
-            request = urllib.request.Request(endpoint, data=body, headers={"User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded"}, method="POST")
-            try:
-                with urllib.request.urlopen(request, timeout=120) as response:
-                    payload = json.loads(response.read().decode("utf-8"))
-                if not isinstance(payload, dict) or not isinstance(payload.get("elements"), list):
-                    raise ValueError("Overpass returned an unexpected response")
-                return payload
-            except Exception as exc:
-                last_error = exc
-                if attempt == 0: time.sleep(2)
-    raise RuntimeError(f"Could not retrieve OSM data from public Overpass endpoints: {last_error}")
+        # Try POST first, then GET for mirrors/proxies that reject form bodies.
+        for method in ("POST", "GET"):
+            for attempt in range(3):
+                try:
+                    return _request_overpass(endpoint, method, body)
+                except Exception as exc:
+                    last_errors.append(f"{method} {endpoint}: {type(exc).__name__}: {exc}")
+                    if attempt < 2:
+                        time.sleep(2 ** (attempt + 1))
+    raise RuntimeError("Could not retrieve OSM data from public Overpass endpoints. " + " | ".join(last_errors[-8:]))
 
 def parse_bbox(value: str) -> tuple[float, float, float, float]:
     try: parts = [float(part.strip()) for part in value.split(",")]
