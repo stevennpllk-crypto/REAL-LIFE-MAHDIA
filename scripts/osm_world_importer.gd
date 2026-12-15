@@ -36,6 +36,11 @@ func load_world(path: String) -> bool:
 	var green_tool := SurfaceTool.new()
 	var water_tool := SurfaceTool.new()
 	var waterway_tool := SurfaceTool.new()
+	building_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	road_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	green_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	water_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	waterway_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for key in stats.keys():
 		stats[key] = 0
 
@@ -171,8 +176,13 @@ func _append_road(tool: SurfaceTool, points: PackedVector2Array, width: float, c
 		tool.add_vertex(d)
 
 func _add_surface(tool: SurfaceTool, node_name: String, material: Material) -> void:
+	if tool.get_vertex_array().is_empty():
+		return
+	tool.generate_normals()
 	var mesh := tool.commit()
-	if mesh == null or mesh.get_surface_count() == 0:
+	if mesh == null:
+		return
+	if mesh.get_surface_count() == 0:
 		return
 	mesh.surface_set_material(0, material)
 	var instance := MeshInstance3D.new()
