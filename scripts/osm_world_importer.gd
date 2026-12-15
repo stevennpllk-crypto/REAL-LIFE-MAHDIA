@@ -67,7 +67,7 @@ func load_features(features: Array) -> bool:
 					stats["ignored"] += 1
 					continue
 				var height := clampf(float(feature.get("height_m", 6.0)), 2.5, 120.0)
-				_append_building(building_tool, points, height, _building_color(str(feature.get("id", ""))))
+				_append_building(building_tool, points, height, _building_color(feature.get("tags", {})))
 				stats["buildings"] += 1
 			"road":
 				if points.size() < 2:
@@ -237,10 +237,11 @@ func _make_water_material() -> StandardMaterial3D:
 	material.albedo_color = Color(1.0, 1.0, 1.0, 0.78)
 	return material
 
-func _building_color(feature_id: String) -> Color:
-	var palette := [
-		Color(0.78, 0.72, 0.62), Color(0.88, 0.82, 0.70),
-		Color(0.92, 0.87, 0.77), Color(0.72, 0.70, 0.64),
-		Color(0.84, 0.82, 0.76)
-	]
-	return palette[posmod(feature_id.hash(), palette.size())]
+func _building_color(raw_tags: Variant) -> Color:
+	# Apply only explicit valid OSM hex facade colours; otherwise use a neutral fallback.
+	if raw_tags is Dictionary:
+		var tags: Dictionary = raw_tags
+		var value := str(tags.get("building:colour", tags.get("building:color", ""))).strip_edges()
+		if value.begins_with("#") and (value.length() == 7 or value.length() == 9):
+			return Color.from_string(value, Color(0.82, 0.79, 0.72))
+	return Color(0.82, 0.79, 0.72)
