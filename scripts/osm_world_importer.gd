@@ -11,6 +11,7 @@ const EXPECTED_VERSION := 1
 var last_error := ""
 var stats := {"buildings": 0, "roads": 0, "green_spaces": 0, "water": 0, "waterways": 0, "ignored": 0}
 var imported_meshes: Array[MeshInstance3D] = []
+var vertex_counts := {"buildings": 0, "roads": 0, "green_spaces": 0, "water": 0, "waterways": 0}
 
 func load_world(path: String) -> bool:
 	clear_world()
@@ -43,6 +44,8 @@ func load_world(path: String) -> bool:
 	waterway_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for key in stats.keys():
 		stats[key] = 0
+	for key in vertex_counts.keys():
+		vertex_counts[key] = 0
 
 	for feature_value in features:
 		if not feature_value is Dictionary:
@@ -64,34 +67,34 @@ func load_world(path: String) -> bool:
 					stats["ignored"] += 1
 					continue
 				var width := clampf(float(feature.get("width_m", 6.0)), 1.5, 24.0)
-				_append_road(road_tool, points, width, Color(0.105, 0.115, 0.12))
+				_append_road(road_tool, points, width, Color(0.105, 0.115, 0.12), "roads")
 				stats["roads"] += 1
 			"green_space":
 				if points.size() < 3:
 					stats["ignored"] += 1
 					continue
-				_append_flat_polygon(green_tool, points, 0.035, Color(0.24, 0.38, 0.20))
+				_append_flat_polygon(green_tool, points, 0.035, Color(0.24, 0.38, 0.20), "green_spaces")
 				stats["green_spaces"] += 1
 			"water":
 				if points.size() < 3:
 					stats["ignored"] += 1
 					continue
-				_append_flat_polygon(water_tool, points, -0.08, Color(0.12, 0.38, 0.56, 0.78))
+				_append_flat_polygon(water_tool, points, -0.08, Color(0.12, 0.38, 0.56, 0.78), "water")
 				stats["water"] += 1
 			"waterway":
 				if points.size() < 2:
 					stats["ignored"] += 1
 					continue
-				_append_road(waterway_tool, points, 2.0, Color(0.12, 0.38, 0.56, 0.78))
+				_append_road(waterway_tool, points, 2.0, Color(0.12, 0.38, 0.56, 0.78), "waterways")
 				stats["waterways"] += 1
 			_:
 				stats["ignored"] += 1
 
-	_add_surface(building_tool, "OSM_Buildings", _make_material(Color.WHITE, 0.94))
-	_add_surface(road_tool, "OSM_Roads", _make_material(Color(0.105, 0.115, 0.12), 0.98))
-	_add_surface(green_tool, "OSM_GreenSpaces", _make_material(Color(0.24, 0.38, 0.20), 0.92))
-	_add_surface(water_tool, "OSM_Water", _make_water_material())
-	_add_surface(waterway_tool, "OSM_Waterways", _make_water_material())
+	_add_surface(building_tool, "OSM_Buildings", _make_material(Color.WHITE, 0.94), vertex_counts["buildings"])
+	_add_surface(road_tool, "OSM_Roads", _make_material(Color(0.105, 0.115, 0.12), 0.98), vertex_counts["roads"])
+	_add_surface(green_tool, "OSM_GreenSpaces", _make_material(Color(0.24, 0.38, 0.20), 0.92), vertex_counts["green_spaces"])
+	_add_surface(water_tool, "OSM_Water", _make_water_material(), vertex_counts["water"])
+	_add_surface(waterway_tool, "OSM_Waterways", _make_water_material(), vertex_counts["waterways"])
 	return true
 
 func clear_world() -> void:
@@ -145,16 +148,18 @@ func _append_building(tool: SurfaceTool, points: PackedVector2Array, height: flo
 		tool.add_vertex(a)
 		tool.add_vertex(d)
 		tool.add_vertex(c)
+		vertex_counts["buildings"] += 6
 
-func _append_flat_polygon(tool: SurfaceTool, points: PackedVector2Array, elevation: float, color: Color) -> void:
+func _append_flat_polygon(tool: SurfaceTool, points: PackedVector2Array, elevation: float, color: Color, counter_key: String) -> void:
 	var triangles := Geometry2D.triangulate_polygon(points)
 	for index in range(0, triangles.size(), 3):
 		tool.set_color(color)
 		tool.add_vertex(_world_point(points[triangles[index]], elevation))
 		tool.add_vertex(_world_point(points[triangles[index + 1]], elevation))
 		tool.add_vertex(_world_point(points[triangles[index + 2]], elevation))
+		vertex_counts[counter_key] += 3
 
-func _append_road(tool: SurfaceTool, points: PackedVector2Array, width: float, color: Color) -> void:
+func _append_road(tool: SurfaceTool, points: PackedVector2Array, width: float, color: Color, counter_key: String) -> void:
 	var half_width := width * 0.5
 	for index in range(points.size() - 1):
 		var start := points[index]
@@ -174,9 +179,10 @@ func _append_road(tool: SurfaceTool, points: PackedVector2Array, width: float, c
 		tool.add_vertex(a)
 		tool.add_vertex(c)
 		tool.add_vertex(d)
+		vertex_counts[counter_key] += 6
 
-func _add_surface(tool: SurfaceTool, node_name: String, material: Material) -> void:
-	if tool.get_vertex_array().is_empty():
+func _add_surface(tool: SurfaceTool, node_name: String, material: Material, vertex_count: int) -> void:
+	if vertex_count <= 0:
 		return
 	tool.generate_normals()
 	var mesh := tool.commit()
