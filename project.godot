@@ -26,5 +26,8 @@ textures/vram_compression/import_etc2_astc=true
 textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.48, 0.69, 0.86, 1)
 
+[world]
+osm/enable_streaming=false
+
 [physics]
 3d/default_gravity=9.8
