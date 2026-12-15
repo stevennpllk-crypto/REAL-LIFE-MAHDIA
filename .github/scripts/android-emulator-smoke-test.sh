@@ -209,8 +209,8 @@ display_width="${display_size%x*}"
 display_height="${display_size#*x}"
 if [[ "$display_width" =~ ^[0-9]+$ && "$display_height" =~ ^[0-9]+$ ]]; then
   # Touch the lower-left virtual joystick and move slightly forward.
-  stick_x=$((display_width * 82 / 1000))
-  stick_y=$((display_height * 91 / 100))
+  stick_x=90
+  stick_y=$((display_height - 90))
   adb shell input swipe "$stick_x" "$stick_y" "$((stick_x + 38))" "$stick_y" 2200 || true
   # Tap the jump control in the lower-right cluster.
   adb shell input tap "$((display_width - 90))" "$((display_height - 116))" || true
