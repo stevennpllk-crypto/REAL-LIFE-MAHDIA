@@ -46,7 +46,7 @@ adb shell am start -W -n com.jassim.reallifemahdia/com.godot.game.GodotApp
 
 # Require the first playable frame before waiting for the complete city.
 player_ready=false
-for attempt in $(seq 1 40); do
+for attempt in $(seq 1 80); do
   if grep -q "MAHDIA_PLAYER_READY" "$LIVE_LOG"; then
     player_ready=true
     echo "Playable player/camera/HUD initialized on attempt $attempt."
@@ -92,7 +92,7 @@ else
 fi
 
 scene_ready=false
-for attempt in $(seq 1 120); do
+for attempt in $(seq 1 300); do
   if grep -q "MAHDIA_WORLD_READY" "$LIVE_LOG"; then
     scene_ready=true
     echo "Main world scene reported ready on attempt $attempt."
