@@ -680,7 +680,16 @@ func _choose_daily_goal(hour: float) -> void:
 		ai_state = "socializing"
 		var known_resident := _best_social_partner(10.0)
 		if is_instance_valid(known_resident) and known_resident.is_inside_tree() and not known_resident.is_queued_for_deletion():
-			target_position = known_resident.global_position + Vector3(1.2, 0, 0.8)
+			# Give each resident a distinct approach point around the conversation partner.
+			# A shared fixed offset made both NPCs walk to exactly the same spot.
+			var away_from_partner := global_position - known_resident.global_position
+			away_from_partner.y = 0.0
+			if away_from_partner.length_squared() < 0.01:
+				var fallback_angle := float(posmod(personal_seed * 137, 360)) * PI / 180.0
+				away_from_partner = Vector3(cos(fallback_angle), 0.0, sin(fallback_angle))
+			var side_direction := Vector3(-away_from_partner.normalized().z, 0.0, away_from_partner.normalized().x)
+			var approach_side := -1.0 if posmod(personal_seed, 2) == 0 else 1.0
+			target_position = known_resident.global_position + away_from_partner.normalized() * 1.35 + side_direction * approach_side * 0.35
 		else:
 			target_position = rest_position + _random_near(Vector3.ZERO) * 0.35
 		decision_reason = "أبحث عن رفقة وحديث"
@@ -1041,14 +1050,15 @@ func _avoid_resident_crowding(direction: Vector3) -> Vector3:
 		var offset: Vector3 = global_position - resident_node.global_position
 		offset.y = 0.0
 		var distance: float = offset.length()
-		if distance > 0.05 and distance < 1.55:
-			var strength: float = (1.55 - distance) / 1.55
+		if distance > 0.05 and distance < 1.9:
+			# Maintain a visible personal-space gap and increase repulsion at close range.
+			var strength: float = pow((1.9 - distance) / 1.9, 1.35)
 			separation += offset.normalized() * strength
 			nearby_count += 1
 	if nearby_count == 0 or separation.length_squared() < 0.001:
 		crowd_steering = direction.normalized()
 		return direction
-	crowd_steering = (direction.normalized() + separation.normalized() * 0.95).normalized()
+	crowd_steering = (direction.normalized() + separation * 2.2).normalized()
 	return crowd_steering
 
 func _update_autonomous_decisions(delta: float) -> void:
@@ -1272,15 +1282,20 @@ func _correct_imported_model_orientation(model_instance: Node3D) -> void:
 	while parent_index >= 0:
 		hips_rest = imported_skeleton.get_bone_rest(parent_index) * hips_rest
 		parent_index = imported_skeleton.get_bone_parent(parent_index)
-	var head_height := head_rest.origin.y
-	var hips_height := hips_rest.origin.y
+	# Bone rest positions are expressed in Skeleton3D-local space. Convert them
+	# through the complete imported node hierarchy before comparing vertical axes;
+	# ignoring a rotated/scaled Skeleton3D parent can misclassify an upright rig.
+	var skeleton_to_model := model_instance.global_transform.affine_inverse() * imported_skeleton.global_transform
+	var head_model_position: Vector3 = skeleton_to_model * head_rest.origin
+	var hips_model_position: Vector3 = skeleton_to_model * hips_rest.origin
+	var head_height := head_model_position.y
+	var hips_height := hips_model_position.y
 	if absf(head_height - hips_height) <= 0.05:
-		print("MAHDIA_IMPORTED_ORIENTATION_UNVERIFIED head_y=", snappedf(head_height, 0.01), " hips_y=", snappedf(hips_height, 0.01))
+		push_warning("Resident rig orientation is ambiguous; using procedural fallback is safer than displaying an inverted model.")
 		return
 	if head_height + 0.15 < hips_height:
-		# Rotate around the hips, not around the model root. Rotating a rig
-		# around a foot/root origin can send the corrected body underground.
-		var hip_pivot := model_instance.to_local(imported_skeleton.to_global(hips_rest.origin))
+		# Rotate around the hips in model-local space, keeping the feet near ground.
+		var hip_pivot := hips_model_position
 		var flip_basis := Basis(Vector3.BACK, PI)
 		model_instance.position += hip_pivot - flip_basis * hip_pivot
 		model_instance.rotation.z += PI
