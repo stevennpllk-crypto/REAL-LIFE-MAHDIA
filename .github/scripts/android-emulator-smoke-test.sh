@@ -201,29 +201,35 @@ fi
 # then a joystick drag and jump-button tap using the game's touch controls.
 # screenrecord runs on the emulator, so no desktop recorder or external service is needed.
 echo "Starting 20-second Android gameplay recording..."
-adb shell rm -f /sdcard/mahdia-gameplay.mp4
-adb shell "screenrecord --time-limit 20 --bit-rate 4000000 /sdcard/mahdia-gameplay.mp4 >/dev/null 2>&1 &"
+adb shell rm -f /sdcard/mahdia-gameplay-raw.mp4
+adb shell "screenrecord --time-limit 20 --bit-rate 8000000 --size 1280x720 /sdcard/mahdia-gameplay-raw.mp4 >/dev/null 2>&1 &"
 sleep 2
 display_size="$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1 | tr -d '\\r')"
 display_width="${display_size%x*}"
 display_height="${display_size#*x}"
 if [[ "$display_width" =~ ^[0-9]+$ && "$display_height" =~ ^[0-9]+$ ]]; then
-  # Touch the lower-left virtual joystick and move slightly forward.
   stick_x=90
   stick_y=$((display_height - 90))
   adb shell input swipe "$stick_x" "$stick_y" "$((stick_x + 38))" "$stick_y" 2200 || true
-  # Tap the jump control in the lower-right cluster.
   adb shell input tap "$((display_width - 90))" "$((display_height - 116))" || true
 fi
-sleep 18
-adb pull /sdcard/mahdia-gameplay.mp4 build/mahdia-gameplay.mp4 >/dev/null
-test -s build/mahdia-gameplay.mp4
+sleep 22
+adb pull /sdcard/mahdia-gameplay-raw.mp4 build/mahdia-gameplay-raw.mp4 >/dev/null
+test -s build/mahdia-gameplay-raw.mp4
+# Repackage with the MP4 index at the front for better compatibility with mobile players.
+ffmpeg -y -v error -i build/mahdia-gameplay-raw.mp4 -map 0:v:0 -an -c:v copy -movflags +faststart build/mahdia-gameplay.mp4
+# Validate actual decodability and duration; an ftyp header alone is not enough.
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -show_entries format=duration,size -of json build/mahdia-gameplay.mp4 > build/mahdia-gameplay-metadata.json
 python3 - <<'PY'
+import json
 from pathlib import Path
-video = Path("build/mahdia-gameplay.mp4").read_bytes()
-if len(video) < 10000 or b"ftyp" not in video[:32]:
-    raise SystemExit("Gameplay recording is missing or is not a valid MP4 container")
-print(f"Gameplay video captured: {len(video) / 1024 / 1024:.2f} MiB")
+video = Path("build/mahdia-gameplay.mp4")
+meta = json.loads(Path("build/mahdia-gameplay-metadata.json").read_text())
+streams = meta.get("streams", [])
+duration = float(meta.get("format", {}).get("duration", 0))
+if not streams or duration < 10 or video.stat().st_size < 10000:
+    raise SystemExit(f"Gameplay MP4 failed validation: streams={len(streams)}, duration={duration:.2f}s, size={video.stat().st_size}")
+print(f"Validated playable video: {duration:.1f}s, {video.stat().st_size / 1024 / 1024:.2f} MiB, {streams[0].get('width')}x{streams[0].get('height')}")
 PY
 
 # Capture a separate full-resolution still image for quick visual inspection.
