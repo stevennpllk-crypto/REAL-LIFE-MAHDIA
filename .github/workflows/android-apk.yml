@@ -231,6 +231,11 @@ jobs:
           "$ANDROID_HOME/platform-tools/adb" version
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
+      - name: Install FFmpeg for MP4 compatibility validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Test APK on cloud Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
