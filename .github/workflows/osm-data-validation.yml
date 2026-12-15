@@ -1,0 +1,57 @@
+name: Open-world data validation
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "tools/fetch_mahdia_osm.py"
+      - "tests/test_osm_importer.py"
+      - "tests/fixtures/overpass_sample.json"
+      - ".github/workflows/osm-data-validation.yml"
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "tools/fetch_mahdia_osm.py"
+      - "tests/test_osm_importer.py"
+      - "tests/fixtures/overpass_sample.json"
+      - ".github/workflows/osm-data-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-importer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile importer
+        run: python -m py_compile tools/fetch_mahdia_osm.py tests/test_osm_importer.py
+      - name: Run offline OSM importer tests
+        run: python -m unittest discover -s tests -p "test_osm_importer.py" -v
+
+  fetch-live-mahdia-data:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate-importer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch and normalize OpenStreetMap data
+        run: python tools/fetch_mahdia_osm.py --output build/mahdia_osm.json
+      - name: Upload OSM data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mahdia-openstreetmap-data
+          path: build/mahdia_osm.json
+          if-no-files-found: error
+          retention-days: 14
