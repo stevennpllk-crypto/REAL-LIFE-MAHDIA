@@ -47,4 +47,46 @@ class OSMImporterTests(unittest.TestCase):
         self.assertIn("OpenStreetMap contributors", result["source"]["attribution"])
         self.assertEqual(result["source"]["license"], "Open Database License (ODbL) 1.0")
 
+
+    def test_committed_mahdia_dataset_metadata_and_license(self):
+        dataset = json.loads((ROOT / "world" / "mahdia_osm.json").read_text(encoding="utf-8"))
+        self.assertEqual(dataset["schema"], "mahdia-osm-world")
+        self.assertEqual(dataset["schema_version"], 1)
+        self.assertEqual(dataset["feature_count"], len(dataset["features"]))
+        self.assertEqual(dataset["source"]["name"], "OpenStreetMap")
+        self.assertEqual(dataset["source"]["license"], "Open Database License (ODbL) 1.0")
+        self.assertIn("OpenStreetMap contributors", dataset["source"]["attribution"])
+        self.assertAlmostEqual(dataset["origin"]["latitude"], 35.5047, places=4)
+        self.assertAlmostEqual(dataset["origin"]["longitude"], 11.0622, places=4)
+
+    def test_committed_mahdia_dataset_has_valid_local_geometry(self):
+        dataset = json.loads((ROOT / "world" / "mahdia_osm.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(dataset["features"]), 1000)
+        valid_kinds = {"building", "road", "green_space", "water", "waterway"}
+        nearby_features = 0
+        nearby_buildings = 0
+        for feature in dataset["features"]:
+            self.assertIn(feature["kind"], valid_kinds)
+            points = feature.get("coordinates_m", [])
+            self.assertGreaterEqual(len(points), 2)
+            east_values, north_values = [], []
+            for point in points:
+                self.assertIsInstance(point, list)
+                self.assertGreaterEqual(len(point), 2)
+                east, north = float(point[0]), float(point[1])
+                self.assertTrue(math.isfinite(east) and math.isfinite(north))
+                self.assertLess(abs(east), 20000)
+                self.assertLess(abs(north), 20000)
+                east_values.append(east)
+                north_values.append(north)
+            center_east = sum(east_values) / len(east_values)
+            center_north = sum(north_values) / len(north_values)
+            # The playable spawn is approximately (east=68m, north=46m).
+            if math.hypot(center_east - 68.0, center_north - 46.0) <= 512.0:
+                nearby_features += 1
+                if feature["kind"] == "building":
+                    nearby_buildings += 1
+        self.assertGreaterEqual(nearby_features, 100)
+        self.assertGreaterEqual(nearby_buildings, 50)
+
 if __name__ == "__main__": unittest.main()
