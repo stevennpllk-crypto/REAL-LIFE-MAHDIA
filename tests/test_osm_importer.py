@@ -24,11 +24,18 @@ class OSMImporterTests(unittest.TestCase):
         building = next(f for f in result["features"] if f["kind"] == "building")
         road = next(f for f in result["features"] if f["kind"] == "road")
         self.assertEqual(building["height_m"], 9.0)
+        self.assertEqual(building["tags"]["building:colour"], "#d8c4a2")
+        self.assertEqual(building["tags"]["building:material"], "plaster")
+        self.assertEqual(building["tags"]["roof:colour"], "#9b6248")
+        self.assertEqual(building["tags"]["addr:street"], "Sample Street")
         self.assertEqual(road["width_m"], 6.0)
     def test_unknown_tags_are_not_copied(self):
         result = MODULE.convert_overpass(self.payload)
         building = next(f for f in result["features"] if f["kind"] == "building")
         self.assertNotIn("secret", building["tags"])
+        self.assertIn("building:colour", MODULE.ALLOWED_TAGS)
+        self.assertIn("roof:material", MODULE.ALLOWED_TAGS)
+        self.assertIn("addr:housenumber", MODULE.ALLOWED_TAGS)
     def test_duplicate_ways_are_ignored(self):
         duplicate = dict(self.payload)
         duplicate["elements"] = self.payload["elements"] + [self.payload["elements"][0]]
