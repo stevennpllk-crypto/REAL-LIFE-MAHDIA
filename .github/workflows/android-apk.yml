@@ -254,6 +254,7 @@ jobs:
           name: REAL-LIFE-MAHDIA-Emulator-Evidence
           path: |
             build/mahdia-emulator.png
+            build/mahdia-gameplay.mp4
             build/emulator-logcat.txt
           if-no-files-found: warn
           retention-days: 7
