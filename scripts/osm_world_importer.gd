@@ -32,6 +32,11 @@ func load_world(path: String) -> bool:
 		last_error = "World data features must be an array"
 		return false
 
+	return load_features(features)
+
+func load_features(features: Array) -> bool:
+	clear_world()
+	last_error = ""
 	var building_tool := SurfaceTool.new()
 	var road_tool := SurfaceTool.new()
 	var green_tool := SurfaceTool.new()
