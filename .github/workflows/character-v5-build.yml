@@ -1,0 +1,77 @@
+name: Build Open World Character V5.1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/character-v5-rigging]
+    paths:
+      - '.github/workflows/character-v5-build.yml'
+      - 'tools/character/**'
+
+permissions:
+  contents: read
+
+jobs:
+  rig-character:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender and validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender python3-pip
+          blender --version
+      - name: Locate preserved V4 source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          INPUT=''
+          for candidate in \
+            assets/character/open_world_character_v4_detailed.glb \
+            assets/open_world_character_v4_detailed.glb \
+            open_world_character_v4_detailed.glb; do
+            if [ -f "$candidate" ]; then INPUT="$candidate"; break; fi
+          done
+          if [ -z "$INPUT" ]; then
+            INPUT=$(find . -type f -iname '*character*v4*.glb' -not -path './.git/*' | head -n 1 || true)
+          fi
+          if [ -z "$INPUT" ]; then
+            echo 'V4_SOURCE_FOUND=false' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'V4 source GLB was not found in this repository checkout.' 'The preserved source remains untouched. Add the existing V4 GLB to assets/character/ and rerun this workflow.' > build-blocker-report.txt
+          else
+            echo "V4_SOURCE_FOUND=true" >> "$GITHUB_OUTPUT"
+            echo "INPUT=$INPUT" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build rigged GLB
+        if: steps.source.outputs.V4_SOURCE_FOUND == 'true'
+        run: |
+          mkdir -p build
+          blender --background --python tools/character/build_character_v5_1_rig.py -- \
+            --input '${{ steps.source.outputs.INPUT }}' \
+            --output build/open_world_character_v5_1_rigged.glb
+      - name: Validate exported GLB
+        if: steps.source.outputs.V4_SOURCE_FOUND == 'true'
+        run: |
+          test -s build/open_world_character_v5_1_rigged.glb
+          python3 -m pip install pygltflib
+          python3 - <<'PY'
+          from pygltflib import GLTF2
+          p='build/open_world_character_v5_1_rigged.glb'
+          g=GLTF2().load(p)
+          skins=len(g.skins or [])
+          meshes=len(g.meshes or [])
+          if skins < 1: raise SystemExit('Validation failed: no skin in exported GLB')
+          if meshes < 1: raise SystemExit('Validation failed: no meshes in exported GLB')
+          print({'skins':skins,'meshes':meshes,'nodes':len(g.nodes or []),'animations':len(g.animations or [])})
+          PY
+      - name: Upload build or blocker report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: character-v5-build-result
+          path: |
+            build/*.glb
+            build-blocker-report.txt
+          if-no-files-found: warn
