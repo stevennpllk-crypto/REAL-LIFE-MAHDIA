@@ -197,8 +197,36 @@ if [[ "$dialog_dismissed" != "true" ]]; then
   echo "WARNING: immersive dialog could not be verified as dismissed; capture will still be checked."
 fi
 
-# Allow a few rendered frames after scene initialization before inspecting pixels.
-sleep 3
+# Record a short real Android emulator session: app launch, visible world,
+# then a joystick drag and jump-button tap using the game's touch controls.
+# screenrecord runs on the emulator, so no desktop recorder or external service is needed.
+echo "Starting 20-second Android gameplay recording..."
+adb shell rm -f /sdcard/mahdia-gameplay.mp4
+adb shell "screenrecord --time-limit 20 --bit-rate 4000000 /sdcard/mahdia-gameplay.mp4 >/dev/null 2>&1 &"
+sleep 2
+display_size="$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n 1 | tr -d '\\r')"
+display_width="${display_size%x*}"
+display_height="${display_size#*x}"
+if [[ "$display_width" =~ ^[0-9]+$ && "$display_height" =~ ^[0-9]+$ ]]; then
+  # Touch the lower-left virtual joystick and move slightly forward.
+  stick_x=90
+  stick_y=$((display_height - 90))
+  adb shell input swipe "$stick_x" "$stick_y" "$((stick_x + 38))" "$stick_y" 2200 || true
+  # Tap the jump control in the lower-right cluster.
+  adb shell input tap "$((display_width - 90))" "$((display_height - 116))" || true
+fi
+sleep 18
+adb pull /sdcard/mahdia-gameplay.mp4 build/mahdia-gameplay.mp4 >/dev/null
+test -s build/mahdia-gameplay.mp4
+python3 - <<'PY'
+from pathlib import Path
+video = Path("build/mahdia-gameplay.mp4").read_bytes()
+if len(video) < 10000 or b"ftyp" not in video[:32]:
+    raise SystemExit("Gameplay recording is missing or is not a valid MP4 container")
+print(f"Gameplay video captured: {len(video) / 1024 / 1024:.2f} MiB")
+PY
+
+# Capture a separate full-resolution still image for quick visual inspection.
 adb shell screencap -p /sdcard/mahdia-emulator.png >/dev/null
 adb pull /sdcard/mahdia-emulator.png build/mahdia-emulator.png >/dev/null
 cat "$LIVE_LOG" > build/emulator-logcat.txt
