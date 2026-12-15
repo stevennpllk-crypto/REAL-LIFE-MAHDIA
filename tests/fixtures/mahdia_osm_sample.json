@@ -1,0 +1,90 @@
+{
+  "schema": "mahdia-osm-world",
+  "schema_version": 1,
+  "origin": {
+    "latitude": 35.5047,
+    "longitude": 11.0622
+  },
+  "coordinate_system": "local metres; coordinates_m=[east,north]; Godot Z=-north",
+  "source": {
+    "name": "OpenStreetMap",
+    "license": "Open Database License (ODbL) 1.0",
+    "attribution": "© OpenStreetMap contributors",
+    "retrieval": "Overpass API"
+  },
+  "feature_count": 3,
+  "features": [
+    {
+      "id": "way/101",
+      "kind": "building",
+      "geometry_type": "Polygon",
+      "coordinates_m": [
+        [
+          0,
+          0
+        ],
+        [
+          18,
+          0
+        ],
+        [
+          18,
+          22
+        ],
+        [
+          0,
+          22
+        ]
+      ],
+      "height_m": 9,
+      "tags": {
+        "building": "yes"
+      }
+    },
+    {
+      "id": "way/202",
+      "kind": "road",
+      "geometry_type": "LineString",
+      "coordinates_m": [
+        [
+          -20,
+          0
+        ],
+        [
+          20,
+          0
+        ]
+      ],
+      "width_m": 6,
+      "tags": {
+        "highway": "residential"
+      }
+    },
+    {
+      "id": "way/303",
+      "kind": "green_space",
+      "geometry_type": "Polygon",
+      "coordinates_m": [
+        [
+          22,
+          0
+        ],
+        [
+          42,
+          0
+        ],
+        [
+          42,
+          20
+        ],
+        [
+          22,
+          20
+        ]
+      ],
+      "tags": {
+        "leisure": "park"
+      }
+    }
+  ]
+}
