@@ -89,4 +89,12 @@ class OSMImporterTests(unittest.TestCase):
         self.assertGreaterEqual(nearby_features, 100)
         self.assertGreaterEqual(nearby_buildings, 50)
 
+
+    def test_game_hud_displays_osm_attribution_only_when_layer_is_active(self):
+        main_script = (ROOT / "scripts" / "main.gd").read_text(encoding="utf-8")
+        self.assertIn('var osm_streaming_active := false', main_script)
+        self.assertIn('osm_streaming_active = true', main_script)
+        self.assertIn('if osm_streaming_active:', main_script)
+        self.assertIn('© OpenStreetMap contributors · ODbL 1.0', main_script)
+
 if __name__ == "__main__": unittest.main()
