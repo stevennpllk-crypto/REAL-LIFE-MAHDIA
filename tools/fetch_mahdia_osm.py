@@ -21,7 +21,9 @@ OVERPASS_ENDPOINTS = (
 )
 USER_AGENT = "REAL-LIFE-MAHDIA-world-data-importer/1.0 (game prototype; OSM attribution in output)"
 ALLOWED_TAGS = {
-    "building", "building:levels", "height", "min_height", "roof:shape",
+    "building", "building:levels", "building:colour", "building:color", "building:material",
+    "height", "min_height", "roof:shape", "roof:height", "roof:colour", "roof:color", "roof:material",
+    "addr:housenumber", "addr:street", "addr:city", "addr:postcode",
     "highway", "surface", "lanes", "maxspeed", "name", "name:ar",
     "amenity", "shop", "leisure", "landuse", "natural", "water",
     "waterway", "barrier", "bridge", "tunnel", "lit",
