@@ -52,27 +52,97 @@ func load_dataset(json_path: String) -> bool:
 		var points: Variant = value.get("coordinates_m", [])
 		if not points is Array or points.is_empty():
 			continue
-		var sum := Vector2.ZERO
-		var valid_count := 0
-		for point in points:
-			if not point is Array or point.size() < 2:
+		var kind := str(value.get("kind", ""))
+		if kind == "road" or kind == "waterway":
+			_add_linear_feature_to_chunks(value, points)
+		else:
+			var sum := Vector2.ZERO
+			var valid_count := 0
+			for point in points:
+				if not point is Array or point.size() < 2:
+					continue
+				var east := float(point[0])
+				var north := float(point[1])
+				if not is_finite(east) or not is_finite(north):
+					continue
+				sum += Vector2(east, north)
+				valid_count += 1
+			if valid_count == 0:
 				continue
-			var east := float(point[0])
-			var north := float(point[1])
-			if not is_finite(east) or not is_finite(north):
-				continue
-			sum += Vector2(east, north)
-			valid_count += 1
-		if valid_count == 0:
-			continue
-		var center := sum / float(valid_count)
-		var cell := Vector2i(floori(center.x / chunk_size_m), floori(center.y / chunk_size_m))
-		var key := _cell_key(cell)
-		if not chunk_features.has(key):
-			chunk_features[key] = []
-		chunk_features[key].append(value)
+			var center := sum / float(valid_count)
+			var cell := Vector2i(floori(center.x / chunk_size_m), floori(center.y / chunk_size_m))
+			_append_feature_to_cell(value, cell)
 		total_feature_count += 1
 	return true
+
+
+# Linear features are split at chunk boundaries so a long road or waterway
+# remains visible as the player moves between cells. Polygon features stay
+# assigned by centroid to avoid rendering duplicate buildings in adjacent cells.
+func _add_linear_feature_to_chunks(feature: Dictionary, raw_points: Array) -> void:
+	var points := PackedVector2Array()
+	for point in raw_points:
+		if point is Array and point.size() >= 2:
+			var east := float(point[0])
+			var north := float(point[1])
+			if is_finite(east) and is_finite(north):
+				points.append(Vector2(east, north))
+	if points.size() < 2:
+		return
+	for segment_index in range(points.size() - 1):
+		var a := points[segment_index]
+		var b := points[segment_index + 1]
+		var min_cell_x := floori(minf(a.x, b.x) / chunk_size_m)
+		var max_cell_x := floori(maxf(a.x, b.x) / chunk_size_m)
+		var min_cell_y := floori(minf(a.y, b.y) / chunk_size_m)
+		var max_cell_y := floori(maxf(a.y, b.y) / chunk_size_m)
+		for cell_y in range(min_cell_y, max_cell_y + 1):
+			for cell_x in range(min_cell_x, max_cell_x + 1):
+				var cell := Vector2i(cell_x, cell_y)
+				var clipped := _clip_segment_to_cell(a, b, cell)
+				if clipped.size() != 2:
+					continue
+				var piece := feature.duplicate(true)
+				piece["coordinates_m"] = [
+					[clipped[0].x, clipped[0].y],
+					[clipped[1].x, clipped[1].y]
+				]
+				_append_feature_to_cell(piece, cell)
+
+func _append_feature_to_cell(feature: Dictionary, cell: Vector2i) -> void:
+	var key := _cell_key(cell)
+	if not chunk_features.has(key):
+		chunk_features[key] = []
+	chunk_features[key].append(feature)
+
+# Liang-Barsky segment/rectangle clipping in local east/north metres.
+func _clip_segment_to_cell(a: Vector2, b: Vector2, cell: Vector2i) -> Array:
+	var min_x := float(cell.x) * chunk_size_m
+	var max_x := min_x + chunk_size_m
+	var min_y := float(cell.y) * chunk_size_m
+	var max_y := min_y + chunk_size_m
+	var delta := b - a
+	var p_values := [-delta.x, delta.x, -delta.y, delta.y]
+	var q_values := [a.x - min_x, max_x - a.x, a.y - min_y, max_y - a.y]
+	var t_min := 0.0
+	var t_max := 1.0
+	for index in range(4):
+		var p := float(p_values[index])
+		var q := float(q_values[index])
+		if absf(p) < 0.000001:
+			if q < 0.0:
+				return []
+			continue
+		var ratio := q / p
+		if p < 0.0:
+			t_min = maxf(t_min, ratio)
+		else:
+			t_max = minf(t_max, ratio)
+		if t_min > t_max:
+			return []
+	if (t_max - t_min) * delta.length() < 0.001:
+		return []
+	return [a + delta * t_min, a + delta * t_max]
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(target):
