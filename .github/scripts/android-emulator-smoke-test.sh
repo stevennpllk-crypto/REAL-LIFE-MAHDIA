@@ -216,20 +216,41 @@ fi
 sleep 22
 adb pull /sdcard/mahdia-gameplay-raw.mp4 build/mahdia-gameplay-raw.mp4 >/dev/null
 test -s build/mahdia-gameplay-raw.mp4
-# Repackage with the MP4 index at the front for better compatibility with mobile players.
-ffmpeg -y -v error -i build/mahdia-gameplay-raw.mp4 -map 0:v:0 -an -c:v copy -movflags +faststart build/mahdia-gameplay.mp4
-# Validate actual decodability and duration; an ftyp header alone is not enough.
-ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -show_entries format=duration,size -of json build/mahdia-gameplay.mp4 > build/mahdia-gameplay-metadata.json
+# Re-encode instead of stream-copying: Android screenrecord output may use a
+# profile/pixel format that some mobile players reject. Baseline H.264 + yuv420p
+# in an MP4 container is broadly compatible with Android media decoders.
+ffmpeg -y -v warning -i build/mahdia-gameplay-raw.mp4 \
+  -map 0:v:0 -an -vf "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p" \
+  -c:v libx264 -profile:v baseline -level 3.1 -preset veryfast -crf 23 \
+  -pix_fmt yuv420p -movflags +faststart build/mahdia-gameplay.mp4
+# Verify the resulting file can be fully decoded, not just probed for a stream.
+ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=codec_name,profile,pix_fmt,width,height,nb_read_frames \
+  -show_entries format=duration,size -of json build/mahdia-gameplay.mp4 > build/mahdia-gameplay-metadata.json
+ffmpeg -v error -i build/mahdia-gameplay.mp4 -map 0:v:0 -f null -
 python3 - <<'PY'
 import json
 from pathlib import Path
 video = Path("build/mahdia-gameplay.mp4")
 meta = json.loads(Path("build/mahdia-gameplay-metadata.json").read_text())
 streams = meta.get("streams", [])
-duration = float(meta.get("format", {}).get("duration", 0))
-if not streams or duration < 10 or video.stat().st_size < 10000:
-    raise SystemExit(f"Gameplay MP4 failed validation: streams={len(streams)}, duration={duration:.2f}s, size={video.stat().st_size}")
-print(f"Validated playable video: {duration:.1f}s, {video.stat().st_size / 1024 / 1024:.2f} MiB, {streams[0].get('width')}x{streams[0].get('height')}")
+fmt = meta.get("format", {})
+duration = float(fmt.get("duration", 0))
+size = video.stat().st_size
+if not streams:
+    raise SystemExit("Gameplay MP4 has no video stream")
+stream = streams[0]
+frames = int(stream.get("nb_read_frames", 0))
+if (stream.get("codec_name") != "h264" or stream.get("profile") != "Constrained Baseline"
+        or stream.get("pix_fmt") != "yuv420p" or duration < 10
+        or frames < 100 or size < 20000):
+    raise SystemExit(
+        f"Android-compatible MP4 validation failed: codec={stream.get('codec_name')}, "
+        f"profile={stream.get('profile')}, pixel_format={stream.get('pix_fmt')}, "
+        f"frames={frames}, duration={duration:.2f}s, size={size}"
+    )
+print(f"Validated Android-compatible H.264 video: {duration:.1f}s, {frames} frames, "
+      f"{size / 1024:.1f} KiB, {stream.get('width')}x{stream.get('height')}")
 PY
 
 # Capture a separate full-resolution still image for quick visual inspection.
