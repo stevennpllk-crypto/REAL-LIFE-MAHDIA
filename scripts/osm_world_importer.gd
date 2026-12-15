@@ -11,6 +11,8 @@ const EXPECTED_VERSION := 1
 var last_error := ""
 var stats := {"buildings": 0, "roads": 0, "green_spaces": 0, "water": 0, "waterways": 0, "ignored": 0}
 var imported_meshes: Array[MeshInstance3D] = []
+var imported_colliders: Array[StaticBody3D] = []
+@export var generate_static_collision := true
 var vertex_counts := {"buildings": 0, "roads": 0, "green_spaces": 0, "water": 0, "waterways": 0}
 
 func load_world(path: String) -> bool:
@@ -108,6 +110,11 @@ func clear_world() -> void:
 			remove_child(mesh_instance)
 			mesh_instance.queue_free()
 	imported_meshes.clear()
+	for body in imported_colliders:
+		if is_instance_valid(body):
+			remove_child(body)
+			body.queue_free()
+	imported_colliders.clear()
 
 func get_stats() -> Dictionary:
 	return stats.duplicate(true)
@@ -203,6 +210,18 @@ func _add_surface(tool: SurfaceTool, node_name: String, material: Material, vert
 	instance.material_override = material
 	add_child(instance)
 	imported_meshes.append(instance)
+	# Buildings and roads are static world geometry. One concave collider per
+	# batched mesh avoids creating a physics body for every OSM feature.
+	if generate_static_collision and (node_name == "OSM_Buildings" or node_name == "OSM_Roads"):
+		var collision_shape := mesh.create_trimesh_shape()
+		if collision_shape != null:
+			var body := StaticBody3D.new()
+			body.name = node_name + "_Collision"
+			var shape_node := CollisionShape3D.new()
+			shape_node.shape = collision_shape
+			body.add_child(shape_node)
+			add_child(body)
+			imported_colliders.append(body)
 
 func _make_material(tint: Color, roughness: float) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
