@@ -16,6 +16,12 @@ on:
       - "tests/fixtures/overpass_sample.json"
       - ".github/workflows/osm-data-validation.yml"
   workflow_dispatch:
+    inputs:
+      bbox:
+        description: "حدود الخريطة: الجنوب،الغرب،الشمال،الشرق"
+        required: false
+        type: string
+        default: "35.4900,11.0200,35.5300,11.1000"
 
 permissions:
   contents: read
@@ -47,7 +53,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch and normalize OpenStreetMap data
-        run: python tools/fetch_mahdia_osm.py --output build/mahdia_osm.json
+        run: |
+          python tools/fetch_mahdia_osm.py \
+            --bbox "${{ inputs.bbox || '35.4900,11.0200,35.5300,11.1000' }}" \
+            --output build/mahdia_osm.json
       - name: Upload OSM data artifact
         uses: actions/upload-artifact@v4
         with:
