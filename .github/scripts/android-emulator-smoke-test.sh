@@ -229,11 +229,11 @@ if (( frame_count < 80 )); then
   exit 1
 fi
 # Encode captured Android frames, not a copied or repaired screenrecord stream.
-ffmpeg -y -v error -framerate 5 -i 'build/gameplay-frames/frame_%03d.png' \\
-  -an -c:v libx264 -profile:v baseline -level 3.1 -preset veryfast -crf 22 \\
+ffmpeg -y -v error -framerate 5 -i 'build/gameplay-frames/frame_%03d.png' \
+  -an -c:v libx264 -profile:v baseline -level 3.1 -preset veryfast -crf 22 \
   -pix_fmt yuv420p -movflags +faststart build/mahdia-gameplay.mp4
-ffprobe -v error -count_frames -select_streams v:0 \\
-  -show_entries stream=codec_name,profile,pix_fmt,width,height,nb_read_frames \\
+ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=codec_name,profile,pix_fmt,width,height,nb_read_frames \
   -show_entries format=duration,size -of json build/mahdia-gameplay.mp4 > build/mahdia-gameplay-metadata.json
 # Full software decode plus frame-content checks; reject blank/frozen captures.
 ffmpeg -v error -i build/mahdia-gameplay.mp4 -map 0:v:0 -f null -
