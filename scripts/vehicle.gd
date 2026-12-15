@@ -22,6 +22,10 @@ var wheel_hubs: Array[MeshInstance3D] = []
 @export var coasting_deceleration := 2.8
 @export var steering_response := 4.0
 @export var max_steering_angle := 0.38
+@export var wheelbase := 2.45
+@export var rolling_resistance := 0.32
+@export var aerodynamic_drag := 0.018
+@export var lateral_grip := 7.5
 
 func _rounded_mesh(size: Vector3) -> ArrayMesh:
 	var key := "%.2f_%.2f_%.2f" % [size.x, size.y, size.z]
@@ -71,6 +75,11 @@ func _rounded_mesh(size: Vector3) -> ArrayMesh:
 	return mesh
 
 func _ready() -> void:
+	floor_snap_length = 0.28
+	floor_max_angle = deg_to_rad(38.0)
+	floor_stop_on_slope = true
+	safe_margin = 0.04
+	max_slides = 6
 	if build_visuals:
 		_build_car()
 	var collision := CollisionShape3D.new()
@@ -185,6 +194,7 @@ func _physics_process(delta: float) -> void:
 		var touch_input: Vector2 = touch_value
 		throttle = -touch_input.y
 		steering = touch_input.x
+
 	var target_speed := throttle * (max_speed if throttle >= 0.0 else reverse_speed)
 	var braking := absf(speed) > 0.65 and absf(target_speed) < absf(speed) - 0.2
 	indicator_clock += delta
@@ -198,31 +208,47 @@ func _physics_process(delta: float) -> void:
 	for i in range(indicator_materials.size()):
 		var active := indicator_left if i == 0 else indicator_right
 		indicator_materials[i].emission_energy_multiplier = 1.25 if active else 0.05
-	# Opposite throttle acts as a brake before engaging the other direction.
+
+	# Engine force, rolling resistance and aerodynamic drag are evaluated separately.
 	if absf(target_speed) < 0.05:
-		speed = move_toward(speed, 0.0, coasting_deceleration * delta)
+		speed = move_toward(speed, 0.0, (coasting_deceleration + rolling_resistance) * delta)
 	elif absf(speed) > 0.25 and signf(target_speed) != signf(speed):
 		speed = move_toward(speed, 0.0, braking_deceleration * delta)
 	else:
-		speed = move_toward(speed, target_speed, acceleration * delta)
+		var engine_rate := acceleration * absf(throttle)
+		speed = move_toward(speed, target_speed, engine_rate * delta)
+		speed = move_toward(speed, 0.0, (rolling_resistance + aerodynamic_drag * speed * speed) * delta)
+
 	steering_input = move_toward(steering_input, steering, delta * steering_response)
-	# Keep useful steering authority while crawling, then soften it at road speed.
-	# A zero-to-one linear multiplier made the car feel almost impossible to turn
-	# during slow manoeuvres on the mobile joystick.
-	var speed_ratio := maxf(0.38, clampf(absf(speed) / 3.0, 0.0, 1.0)) if absf(speed) > 0.08 else 0.0
-	var high_speed_limit := lerpf(1.0, 0.58, clampf(absf(speed) / maxf(max_speed, 0.1), 0.0, 1.0))
-	rotation.y -= steering_input * turn_speed * high_speed_limit * delta * speed_ratio * (1.0 if speed >= 0.0 else -1.0)
-	for wheel_index in range(front_wheels.size()):
-		front_wheels[wheel_index].rotation.y = -steering_input * max_steering_angle
-	velocity.x = -global_transform.basis.z.x * speed
-	velocity.z = -global_transform.basis.z.z * speed
+	var steering_angle := steering_input * max_steering_angle
+	# Bicycle-model yaw rate: steering becomes less aggressive naturally as speed rises.
+	var yaw_rate := 0.0
+	if absf(speed) > 0.08:
+		yaw_rate = speed / maxf(wheelbase, 0.5) * tan(steering_angle)
+	rotation.y -= yaw_rate * delta
+	for front_wheel in front_wheels:
+		front_wheel.rotation.y = -steering_angle
+
+	var forward := -global_transform.basis.z
+	velocity.x = forward.x * speed
+	velocity.z = forward.z * speed
 	if not is_on_floor():
-		velocity.y -= 9.8 * delta
+		velocity.y -= float(ProjectSettings.get_setting("physics/3d/default_gravity")) * delta
 	else:
 		velocity.y = -0.1
 	move_and_slide()
+
+	# Tire grip damps sideways drift without erasing longitudinal momentum.
+	var local_velocity := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+	local_velocity.x = move_toward(local_velocity.x, 0.0, lateral_grip * delta)
+	var world_velocity := global_transform.basis * local_velocity
+	velocity.x = world_velocity.x
+	velocity.z = world_velocity.z
 	if get_slide_collision_count() > 0:
-		speed *= 0.82
+		var collision := get_slide_collision(0)
+		var impact_alignment := absf(forward.dot(collision.get_normal()))
+		var impact_loss := lerpf(0.10, 0.42, impact_alignment)
+		speed *= 1.0 - impact_loss
 	for wheel in wheels:
 		wheel.rotate_object_local(Vector3(0, 0, 1), speed * delta / 0.39)
 	for hub in wheel_hubs:
