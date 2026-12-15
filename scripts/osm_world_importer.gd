@@ -92,6 +92,7 @@ func load_world(path: String) -> bool:
 func clear_world() -> void:
 	for mesh_instance in imported_meshes:
 		if is_instance_valid(mesh_instance):
+			remove_child(mesh_instance)
 			mesh_instance.queue_free()
 	imported_meshes.clear()
 
