@@ -12,6 +12,7 @@ const LIFE_SCRIPT = preload("res://scripts/life_manager.gd")
 const AI_SERVICE_SCRIPT = preload("res://scripts/ai_service.gd")
 const PLANET_NAV_SCRIPT = preload("res://scripts/planet_navigation.gd")
 const TERRAIN_STREAMER_SCRIPT = preload("res://scripts/terrain_streamer.gd")
+const OSM_CHUNK_STREAMER_SCRIPT = preload("res://scripts/osm_world_chunk_streamer.gd")
 
 var player: CharacterBody3D
 var mobile_controls: Node
@@ -794,6 +795,21 @@ func _setup_systems() -> void:
 	terrain_streamer.set_script(TERRAIN_STREAMER_SCRIPT)
 	add_child(terrain_streamer)
 	terrain_streamer.configure(player, planet_navigation)
+	# Real OSM geometry is opt-in until the downloaded city dataset has been reviewed.
+	if bool(ProjectSettings.get_setting("world/osm/enable_streaming", false)):
+		var osm_data_path := "res://world/mahdia_osm.json"
+		if FileAccess.file_exists(osm_data_path):
+			var osm_streamer := Node3D.new()
+			osm_streamer.name = "MahdiaOSMChunkStreamer"
+			osm_streamer.set_script(OSM_CHUNK_STREAMER_SCRIPT)
+			osm_streamer.set("chunk_size_m", 256.0)
+			osm_streamer.set("chunk_radius", 1)
+			add_child(osm_streamer)
+			if not bool(osm_streamer.call("configure", player, osm_data_path)):
+				push_warning("OSM world streaming disabled: " + str(osm_streamer.get("last_error")))
+				osm_streamer.queue_free()
+		else:
+			push_warning("OSM streaming is enabled but res://world/mahdia_osm.json is missing.")
 	life_manager = Node.new()
 	life_manager.set_script(LIFE_SCRIPT)
 	add_child(life_manager)
