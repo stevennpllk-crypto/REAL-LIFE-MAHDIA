@@ -6,6 +6,11 @@
       "tags": {
         "building": "yes",
         "building:levels": "3",
+        "building:colour": "#d8c4a2",
+        "building:material": "plaster",
+        "roof:colour": "#9b6248",
+        "roof:shape": "flat",
+        "addr:street": "Sample Street",
         "name": "Sample building",
         "secret": "ignored"
       },
