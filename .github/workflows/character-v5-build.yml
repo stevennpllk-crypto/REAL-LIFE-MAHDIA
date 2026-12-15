@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/character-v5-build.yml'
       - 'tools/character/**'
+      - 'assets/character/open_world_character_v4_detailed.glb'
 
 permissions:
   contents: read
@@ -22,50 +23,73 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y blender python3-pip
           blender --version
-      - name: Locate preserved V4 source
+      - name: Locate and verify preserved V4 source
         id: source
         shell: bash
         run: |
           set -euo pipefail
-          INPUT=''
-          for candidate in \
-            assets/character/open_world_character_v4_detailed.glb \
-            assets/open_world_character_v4_detailed.glb \
-            open_world_character_v4_detailed.glb; do
-            if [ -f "$candidate" ]; then INPUT="$candidate"; break; fi
-          done
-          if [ -z "$INPUT" ]; then
-            INPUT=$(find . -type f -iname '*character*v4*.glb' -not -path './.git/*' | head -n 1 || true)
-          fi
-          if [ -z "$INPUT" ]; then
+          INPUT='assets/character/open_world_character_v4_detailed.glb'
+          if [ ! -s "$INPUT" ]; then
             echo 'V4_SOURCE_FOUND=false' >> "$GITHUB_OUTPUT"
-            printf '%s\n' 'V4 source GLB was not found in this repository checkout.' 'The preserved source remains untouched. Add the existing V4 GLB to assets/character/ and rerun this workflow.' > build-blocker-report.txt
-          else
-            echo "V4_SOURCE_FOUND=true" >> "$GITHUB_OUTPUT"
-            echo "INPUT=$INPUT" >> "$GITHUB_OUTPUT"
+            mkdir -p build
+            printf '%s\\n' \
+              'BLOCKED: original V4 GLB is not present at assets/character/open_world_character_v4_detailed.glb.' \
+              'Upload the existing file without modifying it, then run this workflow again.' \
+              'Expected original SHA-256: 306bfa8fca18961632ed2f6151f315bb33de145349232c01f59e5e9f5bca9762' \
+              > build/build-blocker-report.txt
+            exit 0
           fi
+          ACTUAL=$(sha256sum "$INPUT" | cut -d' ' -f1)
+          EXPECTED='306bfa8fca18961632ed2f6151f315bb33de145349232c01f59e5e9f5bca9762'
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "V4 integrity mismatch: expected $EXPECTED, got $ACTUAL" | tee build-integrity-error.txt
+            exit 1
+          fi
+          echo 'V4_SOURCE_FOUND=true' >> "$GITHUB_OUTPUT"
+          echo "INPUT=$INPUT" >> "$GITHUB_OUTPUT"
+          echo "V4_SHA256=$ACTUAL" >> "$GITHUB_OUTPUT"
       - name: Build rigged GLB
         if: steps.source.outputs.V4_SOURCE_FOUND == 'true'
         run: |
           mkdir -p build
           blender --background --python tools/character/build_character_v5_1_rig.py -- \
-            --input '${{ steps.source.outputs.INPUT }}' \
+            --input "${{ steps.source.outputs.INPUT }}" \
             --output build/open_world_character_v5_1_rigged.glb
-      - name: Validate exported GLB
+      - name: Validate exported GLB structure and skinning
         if: steps.source.outputs.V4_SOURCE_FOUND == 'true'
         run: |
-          test -s build/open_world_character_v5_1_rigged.glb
           python3 -m pip install pygltflib
           python3 - <<'PY'
           from pygltflib import GLTF2
           p='build/open_world_character_v5_1_rigged.glb'
           g=GLTF2().load(p)
-          skins=len(g.skins or [])
-          meshes=len(g.meshes or [])
-          if skins < 1: raise SystemExit('Validation failed: no skin in exported GLB')
-          if meshes < 1: raise SystemExit('Validation failed: no meshes in exported GLB')
-          print({'skins':skins,'meshes':meshes,'nodes':len(g.nodes or []),'animations':len(g.animations or [])})
+          skins=g.skins or []
+          meshes=g.meshes or []
+          nodes=g.nodes or []
+          if len(skins) != 1:
+              raise SystemExit(f'Expected exactly one character skin, got {len(skins)}')
+          joint_count=len(skins[0].joints or [])
+          if joint_count < 50:
+              raise SystemExit(f'Insufficient humanoid joints: {joint_count}')
+          skinned_nodes=[n for n in nodes if n.skin is not None]
+          if not skinned_nodes:
+              raise SystemExit('No scene node references the exported skin')
+          weighted_primitives=0
+          for mesh in meshes:
+              for prim in mesh.primitives or []:
+                  attrs=prim.attributes
+                  if getattr(attrs,'JOINTS_0',None) is not None and getattr(attrs,'WEIGHTS_0',None) is not None:
+                      weighted_primitives += 1
+          if weighted_primitives == 0:
+              raise SystemExit('No primitive contains JOINTS_0 and WEIGHTS_0')
+          print({
+              'skins':len(skins),'joints':joint_count,'nodes':len(nodes),
+              'skinned_nodes':len(skinned_nodes),'meshes':len(meshes),
+              'weighted_primitives':weighted_primitives,
+              'animations':len(g.animations or [])
+          })
           PY
+          sha256sum assets/character/open_world_character_v4_detailed.glb
       - name: Upload build or blocker report
         if: always()
         uses: actions/upload-artifact@v4
@@ -73,5 +97,6 @@ jobs:
           name: character-v5-build-result
           path: |
             build/*.glb
-            build-blocker-report.txt
+            build/build-blocker-report.txt
+            build-integrity-error.txt
           if-no-files-found: warn
