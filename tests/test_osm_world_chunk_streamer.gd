@@ -46,6 +46,33 @@ func _run() -> void:
 			assert(is_equal_approx(float(clipped_points[1][0]), 20.0), "road piece should end at the original segment endpoint")
 			found_clipped_road = true
 	assert(found_clipped_road, "neighbouring chunk should contain a clipped road piece")
+
+	# Open-area polygons must be clipped into every intersected chunk, not
+	# hidden in the single cell containing their centroid.
+	var left_cell: Array = indexed_chunks.get("1:0", [])
+	var right_cell: Array = indexed_chunks.get("2:0", [])
+	var left_park_found := false
+	var right_park_found := false
+	for feature in left_cell:
+		if str(feature.get("kind", "")) != "green_space":
+			continue
+		var polygon: Array = feature.get("coordinates_m", [])
+		assert(polygon.size() >= 3, "left park fragment should remain a polygon")
+		for point in polygon:
+			assert(float(point[0]) >= 16.0 and float(point[0]) <= 32.0, "left park geometry must be clipped to its cell")
+			assert(float(point[1]) >= 0.0 and float(point[1]) <= 16.0, "left park geometry must be clipped to its cell")
+		left_park_found = true
+	for feature in right_cell:
+		if str(feature.get("kind", "")) != "green_space":
+			continue
+		var polygon: Array = feature.get("coordinates_m", [])
+		assert(polygon.size() >= 3, "right park fragment should remain a polygon")
+		for point in polygon:
+			assert(float(point[0]) >= 32.0 and float(point[0]) <= 48.0, "right park geometry must be clipped to its cell")
+			assert(float(point[1]) >= 0.0 and float(point[1]) <= 16.0, "right park geometry must be clipped to its cell")
+		right_park_found = true
+	assert(left_park_found and right_park_found, "large park should be split across both intersected chunks")
+
 	line_streamer.queue_free()
 	line_target.queue_free()
 	await process_frame
