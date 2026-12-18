@@ -26,6 +26,8 @@ textures/vram_compression/import_etc2_astc=true
 textures/default_filters/use_nearest_mipmap_filter=false
 environment/defaults/default_clear_color=Color(0.48, 0.69, 0.86, 1)
 
+; The OSM dataset can be enabled at startup or toggled from the in-game map button.
+; Keep it off by default so lower-end phones are not forced to load the real-world layer.
 [world]
 osm/enable_streaming=false
 
