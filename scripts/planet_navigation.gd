@@ -19,7 +19,13 @@ var initialized := false
 func attach_player(player: Node3D) -> void:
 	if not is_instance_valid(player):
 		return
-	origin_world_position = player.global_position
+	# Keep the geospatial origin at the same world origin used by the OSM dataset.
+	# The player spawn is intentionally offset from that origin inside the playable area.
+	origin_world_position = Vector3.ZERO
+	latitude = START_LATITUDE
+	longitude = START_LONGITUDE
+	origin_latitude = START_LATITUDE
+	origin_longitude = START_LONGITUDE
 	initialized = true
 
 func update_from_player(world_position: Vector3) -> void:

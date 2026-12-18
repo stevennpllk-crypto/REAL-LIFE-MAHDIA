@@ -36,6 +36,9 @@ var ai_setup_panel: PanelContainer
 var planet_navigation: Node
 var terrain_streamer: Node3D
 var osm_streaming_active := false
+var osm_streamer: Node3D
+var osm_toggle_button: Button
+var osm_attribution_label: Label
 var material_cache: Dictionary = {}
 var water_waves: Array[MeshInstance3D] = []
 var water_wave_origins: Array[Vector3] = []
@@ -796,23 +799,9 @@ func _setup_systems() -> void:
 	terrain_streamer.set_script(TERRAIN_STREAMER_SCRIPT)
 	add_child(terrain_streamer)
 	terrain_streamer.configure(player, planet_navigation)
-	# Real OSM geometry is opt-in until the downloaded city dataset has been reviewed.
+	# Optional at startup through project settings; the HUD can also toggle this layer at runtime.
 	if bool(ProjectSettings.get_setting("world/osm/enable_streaming", false)):
-		var osm_data_path := "res://world/mahdia_osm.json"
-		if FileAccess.file_exists(osm_data_path):
-			var osm_streamer := Node3D.new()
-			osm_streamer.name = "MahdiaOSMChunkStreamer"
-			osm_streamer.set_script(OSM_CHUNK_STREAMER_SCRIPT)
-			osm_streamer.set("chunk_size_m", 256.0)
-			osm_streamer.set("chunk_radius", 1)
-			add_child(osm_streamer)
-			if not bool(osm_streamer.call("configure", player, osm_data_path)):
-				push_warning("OSM world streaming disabled: " + str(osm_streamer.get("last_error")))
-				osm_streamer.queue_free()
-			else:
-				osm_streaming_active = true
-		else:
-			push_warning("OSM streaming is enabled but res://world/mahdia_osm.json is missing.")
+		_set_osm_streaming_enabled(true)
 	life_manager = Node.new()
 	life_manager.set_script(LIFE_SCRIPT)
 	add_child(life_manager)
@@ -839,21 +828,21 @@ func _build_hud() -> void:
 	status_label.text = "MAHDIA • 08:00 • Prototype"
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(status_label)
-	if osm_streaming_active:
-		var osm_attribution := Label.new()
-		osm_attribution.name = "OSMAttribution"
-		osm_attribution.text = "© OpenStreetMap contributors · ODbL 1.0"
-		osm_attribution.anchor_left = 0.01
-		osm_attribution.anchor_right = 0.55
-		osm_attribution.anchor_top = 1.0
-		osm_attribution.anchor_bottom = 1.0
-		osm_attribution.offset_left = 8
-		osm_attribution.offset_top = -25
-		osm_attribution.offset_right = 0
-		osm_attribution.offset_bottom = -5
-		osm_attribution.add_theme_font_size_override("font_size", 10)
-		osm_attribution.modulate = Color(1.0, 1.0, 1.0, 0.82)
-		layer.add_child(osm_attribution)
+	osm_attribution_label = Label.new()
+	osm_attribution_label.name = "OSMAttribution"
+	osm_attribution_label.text = "© OpenStreetMap contributors · ODbL 1.0"
+	osm_attribution_label.anchor_left = 0.01
+	osm_attribution_label.anchor_right = 0.55
+	osm_attribution_label.anchor_top = 1.0
+	osm_attribution_label.anchor_bottom = 1.0
+	osm_attribution_label.offset_left = 8
+	osm_attribution_label.offset_top = -25
+	osm_attribution_label.offset_right = 0
+	osm_attribution_label.offset_bottom = -5
+	osm_attribution_label.add_theme_font_size_override("font_size", 10)
+	osm_attribution_label.modulate = Color(1.0, 1.0, 1.0, 0.82)
+	osm_attribution_label.visible = osm_streaming_active
+	layer.add_child(osm_attribution_label)
 	_apply_graphics_quality()
 	hint_label = Label.new()
 	hint_label.text = "الحركة: العصا اليسرى • الكاميرا: اسحب يمين الشاشة"
@@ -1161,6 +1150,8 @@ func _build_reference_hud(layer: CanvasLayer) -> void:
 	_make_hud_icon(layer, "🏆", 12.0, 88.0, Callable(self, "_toggle_mission_panel"))
 	_make_hud_icon(layer, "⚙", 64.0, 88.0, Callable(self, "_toggle_ai_setup"))
 	_make_hud_icon(layer, "👥", 116.0, 88.0, Callable(self, "_show_resident_count"))
+	osm_toggle_button = _make_hud_icon(layer, "🗺", 168.0, 88.0, Callable(self, "_toggle_osm_streaming"))
+	_update_osm_toggle_button()
 	_make_hud_icon(layer, "💬", 12.0, 198.0, Callable(self, "_toggle_chat_panel"))
 
 	mission_target_marker = Label3D.new()
@@ -1212,6 +1203,65 @@ func _make_hud_icon(layer: CanvasLayer, caption: String, right_offset: float, to
 		button.pressed.connect(callback)
 	layer.add_child(button)
 	return button
+
+
+
+func _toggle_osm_streaming() -> void:
+	_set_osm_streaming_enabled(not osm_streaming_active)
+
+
+func _set_osm_streaming_enabled(enabled: bool) -> bool:
+	if not enabled:
+		if is_instance_valid(osm_streamer):
+			osm_streamer.call("clear_streamed_chunks")
+			osm_streamer.queue_free()
+		osm_streamer = null
+		osm_streaming_active = false
+		_update_osm_toggle_button()
+		print("MAHDIA_OSM_STREAMING_DISABLED")
+		return true
+
+	if osm_streaming_active and is_instance_valid(osm_streamer):
+		return true
+	if not is_instance_valid(player):
+		push_warning("OSM streaming cannot start before the player exists.")
+		return false
+
+	var data_path := "res://world/mahdia_osm.json"
+	if not FileAccess.file_exists(data_path):
+		push_warning("OSM dataset is missing: " + data_path)
+		return false
+
+	var candidate := Node3D.new()
+	candidate.name = "MahdiaOSMChunkStreamer"
+	candidate.set_script(OSM_CHUNK_STREAMER_SCRIPT)
+	candidate.set("chunk_size_m", 256.0)
+	candidate.set("chunk_radius", 1)
+	candidate.set("refresh_distance_m", 48.0)
+	add_child(candidate)
+	if not bool(candidate.call("configure", player, data_path)):
+		var reason := str(candidate.get("last_error"))
+		candidate.queue_free()
+		push_warning("OSM world streaming failed: " + reason)
+		return false
+
+	osm_streamer = candidate
+	osm_streaming_active = true
+	_update_osm_toggle_button()
+	var stream_status: Dictionary = candidate.call("get_stream_status")
+	print("MAHDIA_OSM_STREAMING_ENABLED features=%d chunks=%d" % [
+		int(stream_status.get("total_features", 0)),
+		int(stream_status.get("available_chunks", 0))
+	])
+	return true
+
+
+func _update_osm_toggle_button() -> void:
+	if is_instance_valid(osm_toggle_button):
+		osm_toggle_button.text = "🗺✓" if osm_streaming_active else "🗺"
+		osm_toggle_button.tooltip_text = "إيقاف طبقة خريطة المهدية الواقعية" if osm_streaming_active else "تشغيل طبقة خريطة المهدية الواقعية"
+	if is_instance_valid(osm_attribution_label):
+		osm_attribution_label.visible = osm_streaming_active
 
 
 func _return_to_start_view() -> void:
