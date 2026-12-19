@@ -55,21 +55,18 @@ func load_dataset(json_path: String) -> bool:
 		var kind := str(value.get("kind", ""))
 		if kind == "road" or kind == "waterway":
 			_add_linear_feature_to_chunks(value, points)
+		elif kind == "green_space" or kind == "water":
+			_add_polygon_feature_to_chunks(value, points)
 		else:
-			var sum := Vector2.ZERO
-			var valid_count := 0
-			for point in points:
-				if not point is Array or point.size() < 2:
-					continue
-				var east := float(point[0])
-				var north := float(point[1])
-				if not is_finite(east) or not is_finite(north):
-					continue
-				sum += Vector2(east, north)
-				valid_count += 1
-			if valid_count == 0:
+			# Buildings remain whole in one cell: clipping their shells would
+			# create artificial walls along internal chunk boundaries.
+			var polygon := _read_polygon_points(points)
+			if polygon.size() < 3:
 				continue
-			var center := sum / float(valid_count)
+			var center := Vector2.ZERO
+			for point in polygon:
+				center += point
+			center /= float(polygon.size())
 			var cell := Vector2i(floori(center.x / chunk_size_m), floori(center.y / chunk_size_m))
 			_append_feature_to_cell(value, cell)
 		total_feature_count += 1
@@ -77,8 +74,7 @@ func load_dataset(json_path: String) -> bool:
 
 
 # Linear features are split at chunk boundaries so a long road or waterway
-# remains visible as the player moves between cells. Polygon features stay
-# assigned by centroid to avoid rendering duplicate buildings in adjacent cells.
+# remains visible as the player moves between cells. Building shells stay assigned by centroid; open-area polygons are clipped into each cell.
 func _add_linear_feature_to_chunks(feature: Dictionary, raw_points: Array) -> void:
 	var points := PackedVector2Array()
 	for point in raw_points:
@@ -114,6 +110,106 @@ func _append_feature_to_cell(feature: Dictionary, cell: Vector2i) -> void:
 	if not chunk_features.has(key):
 		chunk_features[key] = []
 	chunk_features[key].append(feature)
+
+
+# Open areas (parks, grass and water) are clipped to each intersected chunk.
+# Unlike buildings, these surfaces have no vertical shell, so clipping them
+# does not introduce artificial walls and prevents large polygons disappearing
+# when their centroid is outside the player's active chunk window.
+func _add_polygon_feature_to_chunks(feature: Dictionary, raw_points: Array) -> void:
+	var polygon := _read_polygon_points(raw_points)
+	if polygon.size() < 3:
+		return
+	var min_x := polygon[0].x
+	var max_x := polygon[0].x
+	var min_y := polygon[0].y
+	var max_y := polygon[0].y
+	for point in polygon:
+		min_x = minf(min_x, point.x)
+		max_x = maxf(max_x, point.x)
+		min_y = minf(min_y, point.y)
+		max_y = maxf(max_y, point.y)
+	var min_cell_x := floori(min_x / chunk_size_m)
+	var max_cell_x := floori(max_x / chunk_size_m)
+	var min_cell_y := floori(min_y / chunk_size_m)
+	var max_cell_y := floori(max_y / chunk_size_m)
+	for cell_y in range(min_cell_y, max_cell_y + 1):
+		for cell_x in range(min_cell_x, max_cell_x + 1):
+			var cell := Vector2i(cell_x, cell_y)
+			var clipped := _clip_polygon_to_cell(polygon, cell)
+			if clipped.size() < 3 or _polygon_area(clipped) < 0.01:
+				continue
+			var piece := feature.duplicate(true)
+			var coordinates: Array = []
+			for point in clipped:
+				coordinates.append([point.x, point.y])
+			piece["coordinates_m"] = coordinates
+			_append_feature_to_cell(piece, cell)
+
+
+func _read_polygon_points(raw_points: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for point in raw_points:
+		if not point is Array or point.size() < 2:
+			continue
+		var east := float(point[0])
+		var north := float(point[1])
+		if not is_finite(east) or not is_finite(north):
+			continue
+		points.append(Vector2(east, north))
+	if points.size() > 2 and points[0].distance_to(points[points.size() - 1]) < 0.001:
+		points.remove_at(points.size() - 1)
+	return points
+
+
+func _clip_polygon_to_cell(polygon: PackedVector2Array, cell: Vector2i) -> PackedVector2Array:
+	var min_x := float(cell.x) * chunk_size_m
+	var max_x := min_x + chunk_size_m
+	var min_y := float(cell.y) * chunk_size_m
+	var max_y := min_y + chunk_size_m
+	var clipped := _clip_polygon_boundary(polygon, 0, min_x, true)
+	clipped = _clip_polygon_boundary(clipped, 0, max_x, false)
+	clipped = _clip_polygon_boundary(clipped, 1, min_y, true)
+	clipped = _clip_polygon_boundary(clipped, 1, max_y, false)
+	return clipped
+
+
+# Sutherland-Hodgman clipping against one axis-aligned rectangle edge.
+func _clip_polygon_boundary(polygon: PackedVector2Array, axis: int, boundary: float, keep_greater: bool) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	if polygon.size() < 3:
+		return result
+	var previous := polygon[polygon.size() - 1]
+	var previous_coordinate := previous.x if axis == 0 else previous.y
+	var previous_inside := previous_coordinate >= boundary - 0.0001 if keep_greater else previous_coordinate <= boundary + 0.0001
+	for current in polygon:
+		var current_coordinate := current.x if axis == 0 else current.y
+		var current_inside := current_coordinate >= boundary - 0.0001 if keep_greater else current_coordinate <= boundary + 0.0001
+		if current_inside != previous_inside:
+			var denominator := current_coordinate - previous_coordinate
+			if absf(denominator) > 0.000001:
+				var weight := clampf((boundary - previous_coordinate) / denominator, 0.0, 1.0)
+				var intersection := previous.lerp(current, weight)
+				if axis == 0:
+					intersection.x = boundary
+				else:
+					intersection.y = boundary
+				result.append(intersection)
+		if current_inside:
+			result.append(current)
+		previous = current
+		previous_coordinate = current_coordinate
+		previous_inside = current_inside
+	return result
+
+
+func _polygon_area(polygon: PackedVector2Array) -> float:
+	var twice_area := 0.0
+	for index in range(polygon.size()):
+		var next_index := (index + 1) % polygon.size()
+		twice_area += polygon[index].x * polygon[next_index].y - polygon[next_index].x * polygon[index].y
+	return absf(twice_area) * 0.5
+
 
 # Liang-Barsky segment/rectangle clipping in local east/north metres.
 func _clip_segment_to_cell(a: Vector2, b: Vector2, cell: Vector2i) -> Array:
